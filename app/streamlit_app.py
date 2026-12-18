@@ -45,7 +45,11 @@ def storage_get(path):
 # ---------- вход ----------
 
 if not st.session_state.get("auth"):
-    st.markdown("## 📚 Parser Tarser")
+     col1, col2 = st.columns([1, 12], vertical_alignment="center")
+    with col1:
+        st.image("piratesmall.jpg", width=36)  # укажите путь к вашему файлу
+    with col2:
+        st.markdown("## Parser Tarser")
     with st.form("login"):
         pwd = st.text_input("Пароль", type="password")
         name = st.text_input("Ваше имя (будет видно в очереди)")
