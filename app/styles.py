@@ -21,13 +21,6 @@ PALETTES = {
     },
 }
 
-def render_header(user):
-    c1, c2, c3, c4 = st.columns([2.1, 2.3, 3.4, 1.6], vertical_alignment="center")
-    ...
-    with c3:
-        st.markdown(f'<div class="pt-chips">{worker_chip()}'
-                    f'<span class="pt-chip">👤 {user["display_name"]}</span></div>',
-                    unsafe_allow_html=True)
 
 def build_css(theme):
     p = PALETTES.get(theme, PALETTES["dark"])
@@ -37,7 +30,11 @@ def build_css(theme):
 :root{{{root}}}
 .stApp{{background:var(--bg);color:var(--text)}}
 [data-testid="stHeader"]{{background:transparent}}
-.block-container{padding:1rem 2rem 3rem;max-width:100%}
+.block-container{{padding:.9rem 1.3rem 2rem!important;max-width:100%!important}}
+[data-testid="stVerticalBlock"]{{gap:.65rem}}
+[data-testid="stFileUploaderDropzone"]{{padding:.55rem .8rem}}
+[data-testid="stCheckbox"]{{margin-bottom:-.35rem}}
+[data-testid="stExpander"]{{border-color:var(--border);border-radius:12px;background:var(--card)}}
 .stApp h1,.stApp h2,.stApp h3,.stApp h4,.stApp h5,.stApp p,.stApp label,.stApp li,
 [data-testid="stMarkdownContainer"],[data-testid="stWidgetLabel"] p{{color:var(--text)}}
 [data-testid="stCaptionContainer"],.stApp small{{color:var(--muted)!important}}
@@ -69,8 +66,6 @@ textarea::placeholder,input::placeholder{{color:var(--muted)!important}}
 [data-baseweb="tab"]{{border-radius:10px 10px 0 0;color:var(--muted)!important}}
 [data-baseweb="tab"][aria-selected="true"]{{color:var(--accent)!important}}
 [data-baseweb="tab-highlight"]{{background:var(--accent)!important}}
-[data-baseweb="tab-panel"]{padding-top:1.2rem}
-[data-baseweb="tab-panel"] [data-testid="stVerticalBlockBorderWrapper"]{margin-bottom:18px}
 
 /* прогресс, уведомления */
 [data-testid="stProgress"]>div>div>div>div{{background:var(--accent)}}
@@ -90,14 +85,13 @@ textarea::placeholder,input::placeholder{{color:var(--muted)!important}}
 .pt-pill.disabled:hover::after{{content:attr(data-tip);position:absolute;left:50%;top:calc(100% + 8px);
   transform:translateX(-50%);white-space:nowrap;background:var(--text);color:var(--bg);padding:6px 10px;
   border-radius:8px;font-size:.78rem;z-index:50;box-shadow:var(--shadow)}}
-.pt-chip{{display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:999px;
+.pt-chips{{display:flex;flex-wrap:nowrap;gap:8px;align-items:center}}
+.pt-chip{{display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:999px;white-space:nowrap;
   background:var(--card);border:1px solid var(--border);font-size:.82rem;color:var(--text)}}
 .pt-dot{{width:9px;height:9px;border-radius:50%;display:inline-block}}
 .pt-dot.ok{{background:var(--ok);box-shadow:0 0 0 3px rgba(63,185,80,.2)}}
 .pt-dot.bad{{background:var(--bad)}}
 .pt-dot.warn{{background:var(--warn)}}
-.pt-chips{display:flex;gap:8px;justify-content:flex-end;flex-wrap:nowrap;white-space:nowrap;align-items:center}
-.pt-chip{flex-shrink:0}
 
 /* блоки контента */
 .pt-step{{display:flex;align-items:center;gap:10px;margin:2px 0 8px}}
@@ -115,13 +109,13 @@ textarea::placeholder,input::placeholder{{color:var(--muted)!important}}
 .pt-empty{{text-align:center;padding:28px 10px;color:var(--muted)}}
 .pt-empty .big{{font-size:2.2rem}}
 
-
 /* таблица результата */
-.pt-table-wrap{{overflow:auto;max-height:430px;border:1px solid var(--border);border-radius:12px}}
+.pt-table-wrap{{overflow:auto;max-height:640px;border:1px solid var(--border);border-radius:12px}}
 .pt-table{{border-collapse:collapse;width:100%;font-size:.82rem}}
 .pt-table th{{position:sticky;top:0;background:var(--card2);color:var(--muted);text-align:left;padding:8px 10px;
   font-weight:600;white-space:nowrap;border-bottom:1px solid var(--border)}}
-.pt-table td{{padding:7px 10px;border-bottom:1px solid var(--border);color:var(--text);vertical-align:top;max-width:340px}}
+.pt-table td{{padding:7px 10px;border-bottom:1px solid var(--border);color:var(--text);vertical-align:middle}}
+.pt-table td .cell{{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 .pt-table tr:hover td{{background:var(--accent_soft)}}
 .pt-table a{{color:var(--accent);text-decoration:none}}
 </style>
@@ -142,9 +136,10 @@ def html_table(df, max_cell=160, link_cols=("Ссылка",)):
             if c in link_cols and s.startswith("https://books.yandex.ru/"):
                 tds.append(f'<td><a href="{html.escape(s, quote=True)}" target="_blank" rel="noopener">открыть</a></td>')
                 continue
+            full = html.escape(s, quote=True)
             if len(s) > max_cell:
                 s = s[:max_cell - 1] + "…"
-            tds.append(f"<td>{html.escape(s)}</td>")
+            tds.append(f'<td title="{full}"><div class="cell">{html.escape(s)}</div></td>')
         body.append("<tr>" + "".join(tds) + "</tr>")
     return (f'<div class="pt-table-wrap"><table class="pt-table"><thead><tr>{head}</tr></thead>'
             f'<tbody>{"".join(body)}</tbody></table></div>')
