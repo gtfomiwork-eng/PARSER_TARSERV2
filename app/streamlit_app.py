@@ -145,10 +145,10 @@ def flush_cookies():
     items = st.session_state.pop("_cookies", [])
     if not items:
         return
-    js = "".join(
-        f"parent.document.cookie='{n}={v}; max-age={int(d * 86400)}; path=/; SameSite=Lax; Secure';"
+    js = "var s=(window.top.location.protocol==='https:')?'; Secure':'';" + "".join(
+        f"window.top.document.cookie='{n}={v}; max-age={int(d * 86400)}; path=/; SameSite=Lax'+s;"
         for n, v, d in items)
-    components.html(f"<script>try{{{js}}}catch(e){{}}</script>", height=0)
+    components.html(f"<script>try{{{js}}}catch(e){{console.log('cookie:',e)}}</script>", height=0)
 
 
 # ---------- пользователи и сессии ----------
