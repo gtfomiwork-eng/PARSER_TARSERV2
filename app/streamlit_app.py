@@ -56,14 +56,41 @@ def find_logo():
 LOGO = find_logo()
 
 
+def _square_icon(size):
+    """Логотип -> квадратный PNG с прозрачными полями (иконка вкладки)."""
+    from PIL import Image
+    img = Image.open(LOGO).convert("RGBA")
+    img.thumbnail((size, size))
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    canvas.paste(img, ((size - img.width) // 2, (size - img.height) // 2), img)
+    return canvas
+
+
 def page_icon():
     if LOGO and LOGO.suffix != ".svg":
         try:
-            from PIL import Image
-            return Image.open(LOGO)
+            return _square_icon(128)
         except Exception:
             pass
     return "📚"
+
+
+def favicon_js():
+    """Запасной путь: Streamlit Cloud может не подхватить page_icon — ставим иконку скриптом."""
+    if not LOGO:
+        return None
+    try:
+        if LOGO.suffix == ".svg":
+            uri = "data:image/svg+xml;base64," + base64.b64encode(LOGO.read_bytes()).decode("ascii")
+        else:
+            buf = io.BytesIO()
+            _square_icon(64).save(buf, format="PNG")
+            uri = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception:
+        return None
+    return ("<script>(function(){[window.parent,window.top].forEach(function(w){try{var d=w.document;"
+            "var l=d.querySelector(\"link[rel*='icon']\");if(!l){l=d.createElement('link');l.rel='icon';d.head.appendChild(l);}"
+            f"l.href='{uri}';}}catch(e){{}}}});}})();</script>")
 
 
 st.set_page_config(page_title=f"{APP_NAME} — Яндекс Книги", page_icon=page_icon(),
@@ -145,10 +172,10 @@ def flush_cookies():
     items = st.session_state.pop("_cookies", [])
     if not items:
         return
-    js = "var s=(window.top.location.protocol==='https:')?'; Secure':'';" + "".join(
-        f"window.top.document.cookie='{n}={v}; max-age={int(d * 86400)}; path=/; SameSite=Lax'+s;"
+    js = "".join(
+        f"parent.document.cookie='{n}={v}; max-age={int(d * 86400)}; path=/; SameSite=Lax; Secure';"
         for n, v, d in items)
-    components.html(f"<script>try{{{js}}}catch(e){{console.log('cookie:',e)}}</script>", height=0)
+    components.html(f"<script>try{{{js}}}catch(e){{}}</script>", height=0)
 
 
 # ---------- пользователи и сессии ----------
@@ -180,6 +207,7 @@ def start_session(user):
          payload={"last_login": datetime.now(timezone.utc).isoformat()}, prefer="return=minimal")
     st.session_state["user"], st.session_state["token"] = public_user(user), token
     queue_cookie(COOKIE_SESSION, token, SESSION_DAYS)
+    st.query_params["s"] = token          # запасной путь: сессия переживает обновление, даже если cookie не сохранилась
 
 
 def try_login(username, password):
@@ -190,8 +218,7 @@ def try_login(username, password):
 
 
 def logout():
-    tok = st.session_state.get("token") or cookie(COOKIE_SESSION)
-    if tok:
+    for tok in {st.session_state.get("token"), cookie(COOKIE_SESSION), st.query_params.get("s")} - {None, ""}:
         try:
             rest("DELETE", "app_sessions", params={"token_hash": f"eq.{token_hash(tok)}"})
         except Exception:
@@ -205,12 +232,14 @@ def logout():
 def current_user():
     if st.session_state.get("user"):
         return st.session_state["user"]
-    tok = cookie(COOKIE_SESSION)
-    if tok:
-        u = session_user(tok)
-        if u:
-            st.session_state["user"], st.session_state["token"] = u, tok
-            return u
+    for tok in (cookie(COOKIE_SESSION), st.query_params.get("s")):
+        if tok:
+            u = session_user(tok)
+            if u:
+                st.session_state["user"], st.session_state["token"] = u, tok
+                if st.query_params.get("s") != tok:
+                    st.query_params["s"] = tok
+                return u
     return None
 
 
@@ -291,7 +320,7 @@ def pills_html():
 
 
 def render_header(user):
-    c1, c2, c3, c4 = st.columns([2.4, 2.6, 2.6, 1.9], vertical_alignment="center")
+    c1, c2, c3, c4 = st.columns([2.2, 2.4, 4.0, 2.3], vertical_alignment="center")
     with c1:
         st.markdown(f'<div class="pt-header">{logo_html()}<div><div class="pt-title">{APP_NAME}</div>'
                     f'<div class="pt-sub">Яндекс Книги · каталог АСТ</div></div></div>',
@@ -299,7 +328,8 @@ def render_header(user):
     with c2:
         st.markdown(pills_html(), unsafe_allow_html=True)
     with c3:
-        st.markdown(worker_chip() + f' <span class="pt-chip">👤 {st.session_state["user"]["display_name"]}</span>',
+        st.markdown('<div class="pt-chips">' + worker_chip()
+                    + f'<span class="pt-chip">👤 {st.session_state["user"]["display_name"]}</span></div>',
                     unsafe_allow_html=True)
     with c4:
         t, b = st.columns([1.2, 1])
@@ -399,8 +429,6 @@ def job_body(job_id, scope, user):
             rest("PATCH", "jobs", params={"id": f"eq.{job_id}"},
                  payload={"status": "queued", "error": None}, prefer="return=minimal")
             st.rerun()
-        st.caption(f"Ссылка на задачу: добавьте `?job={job_id}` к адресу страницы — "
-                   "но проще найти её во вкладке «Мои задачи».")
 
     with st.container(border=True):
         o1, o2 = st.columns([2, 1], vertical_alignment="center")
@@ -474,59 +502,76 @@ def show_job(job_id, scope, user):
 
 # ---------- вкладки ----------
 
-def tab_search(user):
-    left, right = st.columns([1.15, 1], gap="large")
-    with left:
-        with st.container(border=True):
+def params_card(user, bordered=True):
+    """Параметры поиска: ввод слева, поля выгрузки справа."""
+    with st.container(border=bordered):
+        if bordered:
             st.markdown("#### Параметры поиска")
-            mode = st.radio("Искать по", ["Коды ASTA", "Название + автор"], horizontal=True)
-            mode_key = "asta" if mode == "Коды ASTA" else "title"
-
-            st.markdown('<div class="pt-step"><b>1</b><span>Вставьте список</span></div>', unsafe_allow_html=True)
+        mode = st.radio("Искать по", ["Коды ASTA", "Название + автор"], horizontal=True, key="mode_radio")
+        mode_key = "asta" if mode == "Коды ASTA" else "title"
+        cl, cr = st.columns([1, 1.25], gap="large")
+        with cl:
+            st.markdown('<div class="pt-step"><b>1</b><span>Список</span></div>', unsafe_allow_html=True)
             placeholder = ("ASTA00000000068977\nASTA00000000066626\n..." if mode_key == "asta"
                            else "Автор;Название\nАвтор;Название;ASTA00000000068977\nНазвание")
-            text = st.text_area("Список", height=210, placeholder=placeholder, label_visibility="collapsed")
-            up = st.file_uploader("…или загрузите файл", type=["csv", "txt", "xlsx"])
+            text = st.text_area("Список", height=150, placeholder=placeholder, label_visibility="collapsed")
+            up = st.file_uploader("…или файл CSV / XLSX", type=["csv", "txt", "xlsx"])
             if up is not None:
                 if up.name.endswith(".xlsx"):
                     text = "\n".join(";".join("" if v is None else str(v) for v in row)
                                      for row in pd.read_excel(up, header=None).itertuples(index=False))
                 else:
                     text = up.getvalue().decode("utf-8", errors="replace")
-
-            st.markdown('<div class="pt-step" style="margin-top:14px"><b>2</b><span>Выберите поля выгрузки</span></div>',
-                        unsafe_allow_html=True)
-            p1, p2, p3, _ = st.columns([1, 1, 1, 1.4])
-            p1.button("Все", on_click=set_fields, args=(FIELDS,), use_container_width=True)
-            p2.button("Основные", on_click=set_fields, args=(BASIC,), use_container_width=True)
-            p3.button("Сбросить", on_click=set_fields, args=([],), use_container_width=True)
-            st.checkbox("Издательство — включено всегда", value=True, disabled=True)
-            groups = list(FIELD_GROUPS.items())
-            for row in (groups[:2], groups[2:]):
-                cols = st.columns(2)
-                for col, (gname, names) in zip(cols, row):
-                    with col:
-                        st.markdown(f'<div class="pt-group">{gname}</div>', unsafe_allow_html=True)
-                        for f in names:
-                            st.checkbox(f, key=f"fld_{f}")
-            selected = [f for f in FIELDS if st.session_state.get(f"fld_{f}")]
             refresh = st.checkbox("Принудительно обновить данные с сайта", value=False,
                                   help="По умолчанию данные из базы моложе 24 часов берутся без обращения к сайту. "
                                        "Отметьте, чтобы заново открыть каждую карточку (дольше).")
+        with cr:
+            st.markdown('<div class="pt-step"><b>2</b><span>Поля выгрузки</span></div>', unsafe_allow_html=True)
+            p1, p2, p3 = st.columns(3)
+            p1.button("Все", on_click=set_fields, args=(FIELDS,), use_container_width=True)
+            p2.button("Основные", on_click=set_fields, args=(BASIC,), use_container_width=True)
+            p3.button("Сбросить", on_click=set_fields, args=([],), use_container_width=True)
+            st.checkbox("Издательство — всегда", value=True, disabled=True)
+            groups = list(FIELD_GROUPS.items())
+            g1, g2 = st.columns(2)
+            for col, part in ((g1, groups[:2]), (g2, groups[2:])):
+                with col:
+                    for gname, names in part:
+                        st.markdown(f'<div class="pt-group">{gname}</div>', unsafe_allow_html=True)
+                        for f in names:
+                            st.checkbox(f, key=f"fld_{f}")
+        selected = [f for f in FIELDS if st.session_state.get(f"fld_{f}")]
+        items = parse_input(mode_key, text)
+        b1, b2 = st.columns([3, 1.3], vertical_alignment="center")
+        b2.caption(f"Распознано строк: {len(items)} (максимум {MAX_ROWS})")
+        if b1.button("🔎 Искать", type="primary", use_container_width=True, disabled=not items):
+            new_id = create_job(user, items, selected, refresh)
+            st.session_state["job"] = new_id
+            st.query_params["job"] = new_id
+            st.rerun()
 
-            items = parse_input(mode_key, text)
-            st.caption(f"Распознано строк: {len(items)} (максимум {MAX_ROWS})")
-            if st.button("🔎 Искать", type="primary", use_container_width=True, disabled=not items):
-                new_id = create_job(user, items, selected, refresh)
-                st.session_state["job"] = new_id
-                st.query_params["job"] = new_id
-                st.rerun()
 
-    with right:
-        job_id = st.session_state.get("job")
-        if job_id:
-            show_job(job_id, "s", user)
-        else:
+def close_job():
+    st.session_state.pop("job", None)
+    if "job" in st.query_params:
+        del st.query_params["job"]
+
+
+def tab_search(user):
+    job_id = st.session_state.get("job")
+    if job_id:                                    # результат — на всю ширину, параметры свёрнуты
+        h1, h2 = st.columns([6, 1.3], vertical_alignment="center")
+        with h1.expander("⚙ Параметры поиска — изменить / новый поиск", expanded=False):
+            params_card(user, bordered=False)
+        if h2.button("✕ Закрыть результат", use_container_width=True):
+            close_job()
+            st.rerun()
+        show_job(job_id, "s", user)
+    else:
+        left, right = st.columns([1.8, 1], gap="large")
+        with left:
+            params_card(user)
+        with right:
             with st.container(border=True):
                 st.markdown("#### Как это работает")
                 st.markdown(
@@ -569,6 +614,10 @@ def tab_jobs(user):
                         unsafe_allow_html=True)
 
 
+def spacer(px=18):
+    st.markdown(f'<div style="height:{px}px"></div>', unsafe_allow_html=True)
+
+
 def tab_admin(user):
     t_users, t_queue, t_db, t_service = st.tabs(["Пользователи", "Очередь и воркер", "База", "Обслуживание"])
 
@@ -579,11 +628,13 @@ def tab_admin(user):
                             "Активен": "да" if u["active"] else "нет",
                             "Последний вход": fmt_msk(u["last_login"]) if u["last_login"] else "—"}
                            for u in users])
+        spacer(6)
         st.markdown(html_table(df), unsafe_allow_html=True)
+        spacer(28)
         c1, c2 = st.columns(2, gap="large")
         with c1, st.container(border=True):
             st.markdown("##### Новый пользователь")
-            with st.form("add_user", clear_on_submit=True):
+            with st.form("add_user", clear_on_submit=True, border=False):
                 lg = st.text_input("Логин")
                 nm = st.text_input("Имя для отображения")
                 pw = st.text_input("Пароль (от 8 символов)", type="password")
@@ -601,7 +652,7 @@ def tab_admin(user):
                         st.rerun()
         with c2, st.container(border=True):
             st.markdown("##### Пароль и доступ")
-            with st.form("edit_user"):
+            with st.form("edit_user", border=False):
                 who = st.selectbox("Пользователь", [u["username"] for u in users])
                 pw2 = st.text_input("Новый пароль (пусто — не менять)", type="password")
                 act = st.radio("Доступ", ["не менять", "включить", "отключить"], horizontal=True)
@@ -629,7 +680,9 @@ def tab_admin(user):
                         st.rerun()
 
     with t_queue:
+        spacer(6)
         st.markdown(worker_chip(), unsafe_allow_html=True)
+        spacer(14)
         jobs = rest("GET", "jobs", params={"select": "id,owner,status,progress,created_at,total_items",
                                            "status": "in.(queued,running)", "order": "created_at.asc"}).json()
         if not jobs:
@@ -645,6 +698,7 @@ def tab_admin(user):
                 st.rerun()
 
     with t_db:
+        spacer(6)
         try:
             stats = rest("POST", "rpc/db_stats", payload={}).json()
             df = pd.DataFrame(stats).rename(columns={"edition_type": "Тип", "availability": "Статус",
@@ -652,6 +706,7 @@ def tab_admin(user):
             st.markdown(html_table(df), unsafe_allow_html=True)
         except Exception as e:
             st.error(f"Сводка недоступна (выполнен ли app_patch.sql?): {e}")
+        spacer(26)
         st.markdown("##### Книги на ручную проверку (последние 100)")
         rows = rest("GET", "books", params={
             "select": "asta,edition_type,title,search_note", "or": "(search_note.like.проверить*,search_note.like.вероятно*,"
@@ -666,6 +721,11 @@ def tab_admin(user):
         st.caption("Ежемесячная загрузка новой выгрузки Яндекса выполняется локально скриптом import_export.py.")
 
     with t_service:
+        spacer(6)
+        st.markdown("##### Диагностика сессии")
+        st.caption(f"cookie сессии получена сервером: {'да' if cookie(COOKIE_SESSION) else 'нет'} · "
+                   f"параметр входа в адресе: {'да' if st.query_params.get('s') else 'нет'}")
+        spacer(22)
         st.markdown(f"##### Очистка файлов старше {RESULT_DAYS} дней")
         if st.button("Удалить старые результаты"):
             cutoff = (datetime.now(timezone.utc) - timedelta(days=RESULT_DAYS)).isoformat()
@@ -705,6 +765,12 @@ def main():
     st.markdown(build_css(theme), unsafe_allow_html=True)
     flush_cookies()
 
+    if LOGO and not st.session_state.get("_fav"):
+        js = favicon_js()
+        if js:
+            components.html(js, height=0)
+        st.session_state["_fav"] = True
+
     # возврат к задаче по ссылке ?job=...
     qp_job = st.query_params.get("job")
     if qp_job and not st.session_state.get("job"):
@@ -718,6 +784,7 @@ def main():
         tab_search(user)
     with objs[1]:
         tab_jobs(user)
+    st.caption("Не пересылайте адрес страницы из адресной строки целиком — в нём может быть ваш вход.")
     if user["role"] == "admin":
         with objs[2]:
             tab_admin(user)
