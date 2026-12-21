@@ -21,6 +21,13 @@ PALETTES = {
     },
 }
 
+def render_header(user):
+    c1, c2, c3, c4 = st.columns([2.1, 2.3, 3.4, 1.6], vertical_alignment="center")
+    ...
+    with c3:
+        st.markdown(f'<div class="pt-chips">{worker_chip()}'
+                    f'<span class="pt-chip">👤 {user["display_name"]}</span></div>',
+                    unsafe_allow_html=True)
 
 def build_css(theme):
     p = PALETTES.get(theme, PALETTES["dark"])
